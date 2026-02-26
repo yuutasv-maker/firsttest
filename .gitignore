@@ -1,0 +1,16 @@
+# Secrets
+config.json
+
+# Logs
+*.log
+update_log.txt
+
+# Artifacts
+*.zip
+__pycache__/
+*.pyc
+
+# Environment
+.env
+.venv/
+venv/
