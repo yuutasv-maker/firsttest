@@ -393,11 +393,20 @@ def create_event(config, recurring_events, event_data):
         payload['categories'] = [cat_id]
     elif cat_name:
          logging.warning(f"  > 警告: カテゴリ '{cat_name}' はシステムに登録されていないため設定されませんでした。")
+         
+    # -------------------------------------------------------------------
+    # カスタムフィールド・拡張プロパティ (注目フラグ等)
+    # -------------------------------------------------------------------
+    # 注目イベント(Pick Up Live!)対応
+    pickup_flag = (event_data.get('注目イベント') or '').strip()
+    if pickup_flag == '1' or pickup_flag.lower() == 'true':
+        payload['featured'] = True
 
     try:
         response = requests.post(url, json=payload, headers=headers)
         if response.status_code in (200, 201):
-            logging.info(f"成功: {event_data['イベントタイトル']} [{status_raw}] (ID: {response.json().get('id')})")
+            feat_mark = "[PickUp]" if payload.get('featured') else ""
+            logging.info(f"成功: {event_data['イベントタイトル']} [{status_raw}] {feat_mark} (ID: {response.json().get('id')})")
             return True
         else:
             logging.error(f"失敗: {event_data['イベントタイトル']} - HTTP {response.status_code}")
