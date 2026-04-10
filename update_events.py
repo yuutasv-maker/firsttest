@@ -207,6 +207,50 @@ def format_price(price_str):
     except ValueError:
         return price_str
 
+def check_duplicate_event(config, title, start_date_str):
+    """同じ日付・同じタイトルのイベントが既に登録済みかチェックする。
+    重複があれば True（スキップすべき）、なければ False を返す。
+    """
+    url = f"{config['WP_URL'].rstrip('/')}/wp-json/tribe/events/v1/events"
+
+    auth_string = f"{config['WP_USERNAME']}:{config['WP_APP_PASSWORD']}"
+    auth_base64 = base64.b64encode(auth_string.encode('utf-8')).decode('utf-8')
+    headers = {
+        'X-Owl-Auth': f"Basic {auth_base64}"
+    }
+
+    # start_date_str は 'YYYY-MM-DD HH:MM:SS' 形式 → 日付部分だけ取り出す
+    target_date = start_date_str[:10]  # 'YYYY-MM-DD'
+
+    params = {
+        'search': title,
+        'start_date': target_date,
+        'end_date': target_date,
+        'per_page': 50,
+        'status': 'publish,draft',
+    }
+
+    try:
+        response = requests.get(url, params=params, headers=headers)
+        if response.status_code == 200:
+            data = response.json()
+            events = data.get('events', [])
+            for event in events:
+                existing_title = (event.get('title') or '').strip()
+                existing_start = (event.get('start_date') or '')[:10]
+                if existing_title == title and existing_start == target_date:
+                    return True
+        elif response.status_code == 404:
+            # 該当イベントなし（空の結果）
+            return False
+        else:
+            logging.warning(f"  > 重複チェックAPIの応答: HTTP {response.status_code} - チェックをスキップして登録を続行します")
+    except Exception as e:
+        logging.warning(f"  > 重複チェック時に通信エラー: {e} - チェックをスキップして登録を続行します")
+
+    return False
+
+
 def create_event(config, recurring_events, event_data):
     """The Events Calendar APIを使ってイベントを作成"""
     url = f"{config['WP_URL'].rstrip('/')}/wp-json/tribe/events/v1/events"
@@ -402,6 +446,13 @@ def create_event(config, recurring_events, event_data):
     if pickup_flag == '1' or pickup_flag.lower() == 'true':
         payload['featured'] = True
 
+    # -------------------------------------------------------------------
+    # 重複チェック: 同じ日付・同じタイトルのイベントが存在すればスキップ
+    # -------------------------------------------------------------------
+    if check_duplicate_event(config, title, start_date):
+        logging.info(f"[スキップ] 既に同じイベントが存在します: {title} ({start_date[:10]})")
+        return 'skip'
+
     try:
         response = requests.post(url, json=payload, headers=headers)
         if response.status_code in (200, 201):
@@ -432,6 +483,7 @@ def main():
 
     success_count = 0
     error_count = 0
+    skip_count = 0
 
     try:
         # バイナリで読み込んでcp932(Shift-JIS)とutf-8の両方に対応する
@@ -451,7 +503,10 @@ def main():
                 continue
             
             logging.info(f"処理中: {row['イベントタイトル']}")
-            if create_event(config, recurring_events, row):
+            result = create_event(config, recurring_events, row)
+            if result == 'skip':
+                skip_count += 1
+            elif result:
                 success_count += 1
             else:
                 error_count += 1
@@ -459,7 +514,7 @@ def main():
         logging.error(f"CSV読み込みエラー: {e}")
 
     logging.info(f"--- 処理完了 ---")
-    logging.info(f"成功: {success_count}件, 失敗: {error_count}件")
+    logging.info(f"成功: {success_count}件, スキップ(重複): {skip_count}件, 失敗: {error_count}件")
 
 if __name__ == '__main__':
     main()
